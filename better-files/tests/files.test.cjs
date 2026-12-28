@@ -1459,7 +1459,8 @@ test('the filter index lists every file once, with the folders they are in', asy
   const many = m.indexOf(Array.from({ length: m.MAX_INDEXED + 5 }, (_, i) => `f${i}`).join('\0') + '\0');
   assert.equal(many.files.length, m.MAX_INDEXED);
   assert.equal(many.capped, true);
-  assert.deepEqual(JSON.parse(JSON.stringify(m.indexOf(''))), { files: [], dirs: [], capped: false });
+  assert.deepEqual(JSON.parse(JSON.stringify(m.indexOf(''))), { files: [], dirs: [], capped: false, fileInitials: [], dirInitials: [] });
+  assert.deepEqual([...m.indexOf('src/HandleStripeEvent.kt\0lib/sms_rate-v2.SMSRate.ts\0').fileInitials], ['hsek', 'srvsrt'], 'the first letter of each word of a name');
 });
 
 test('a name holding the words matches, names that start with them first; a / matches the path', async () => {
@@ -1476,6 +1477,20 @@ test('a name holding the words matches, names that start with them first; a / ma
   const found = m.findMatches(big, '.md');
   assert.equal(found.hits.length, m.MAX_MATCHES);
   assert.equal(found.more, true);
+});
+
+test('the starts of a name\'s words match too, in a row, and a capital puts them ahead of a name that only holds the letters', async () => {
+  const { context: m } = await ready();
+  const index = m.indexOf('src/HandleStripeEvent.kt\0src/HandleStripeEventTest.kt\0src/AuthService.kt\0web/handle-stripe-webhook.ts\0docs/hse.md\0src/SMSRateEvent.kt\0.hidden/HandleStripeEvent.kt\0');
+  const paths = (q, o) => [...m.findMatches(index, q, o).hits.map((h) => h.path)];
+  assert.deepEqual(paths('HSE'), ['docs/hse.md', 'src/HandleStripeEvent.kt', '.hidden/HandleStripeEvent.kt', 'src/HandleStripeEventTest.kt', 'src/AuthService.kt']);
+  assert.deepEqual(paths('hse', { dotfiles: false }), ['docs/hse.md', 'src/AuthService.kt', 'src/HandleStripeEvent.kt', 'src/HandleStripeEventTest.kt'], 'with no capital, a name holding the letters comes first');
+  assert.deepEqual(paths('HaStEv', { dotfiles: false }), ['src/HandleStripeEvent.kt', 'src/HandleStripeEventTest.kt']);
+  assert.deepEqual(paths('hsw'), ['web/handle-stripe-webhook.ts'], 'words apart by a dash, a dot or an underscore');
+  assert.deepEqual(paths('SRE'), ['src/SMSRateEvent.kt'], 'a run of capitals is one word');
+  assert.deepEqual(paths('StEv', { dotfiles: false }), ['src/HandleStripeEvent.kt', 'src/HandleStripeEventTest.kt'], 'from a later word');
+  assert.deepEqual(paths('HE'), [], 'the words must be in a row');
+  assert.deepEqual(paths('src/HSE'), [], 'a path is matched as typed');
 });
 
 test('matches show as a tree under their folders, folders first, and a folder reveals all the way down', async () => {
