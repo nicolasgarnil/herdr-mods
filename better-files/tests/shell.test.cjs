@@ -535,3 +535,83 @@ test('labels name the file manager of your own, or call it the file manager', as
   }
   assert.equal(revealLabel('macos', null), 'Show in Finder');
 });
+
+// --- pickSearchText ---
+
+const SEARCH = { matchCase: false, dotfiles: true, perFile: 10, max: 200, lineBytes: 1000 };
+
+test('pickSearchText asks git grep for plain text, one record past the cap, on macOS and Linux alike', async () => {
+  const { pickSearchText } = await load();
+  const r = pickSearchText('say "hi"', SEARCH, 'macos');
+  assert.equal(r.program, 'sh');
+  assert.equal(r.args[0], '-c');
+  assert.match(r.args[1], /git --no-optional-locks grep "\$@" \| LC_ALL=C cut -b "1-\$bytes" \| head -n "\$max"$/);
+  assert.deepEqual(r.args.slice(2), ['search-text', '201', '1000', '-nIF', '-z', '-m', '10', '-i', '-e', 'say "hi"', '--', '.']);
+  assert.deepEqual(pickSearchText('say "hi"', SEARCH, 'linux'), r);
+  const exact = pickSearchText('Hi', { ...SEARCH, matchCase: true, dotfiles: false }, 'macos');
+  assert.deepEqual(exact.args.slice(5), ['-nIF', '-z', '-m', '10', '-e', 'Hi', '--', '.', ':(exclude).*', ':(exclude)*/.*']);
+  assert.deepEqual(pickSearchText('hi', { ...SEARCH, perFile: null }, 'macos').args.slice(5), ['-nIF', '-z', '-i', '-e', 'hi', '--', '.'], 'no -m for a Git before 2.38');
+});
+
+test('pickSearchText windows runs git grep from PowerShell, with the same arguments and contract', async () => {
+  const { pickSearchText, psQuote } = await load();
+  const r = pickSearchText("it's", SEARCH, 'windows');
+  assert.equal(r.program, 'powershell.exe');
+  const script = r.args[3];
+  assert.ok(script.startsWith('& { '));
+  assert.ok(script.endsWith(["201", "1000", "-nIF", "-z", "-m", "10", "-i", "-e", "it's", "--", "."].map(psQuote).join(' ')));
+  assert.ok(script.includes('[Console]::OutputEncoding=[Text.Encoding]::UTF8'));
+  assert.ok(script.includes("@('--untracked')"));
+  assert.ok(script.includes("@('--no-index','--exclude-standard')"));
+  assert.ok(script.includes('Select-Object -First $max'));
+  assert.ok(script.includes('.Substring(0,$chars)'));
+  assert.ok(script.includes(`-replace '(\\\\*)"','$1$1\\"'`), 'a double quote survives PowerShell 5.1');
+});
+
+// The real script, on real folders. It needs git and sh.
+const gitHere = spawnSync('git', ['--version'], { encoding: 'utf8' }).status === 0;
+const searchIn = async (dir, query, options = {}) => {
+  const { pickSearchText } = await load();
+  const pick = pickSearchText(query, { ...SEARCH, ...options }, 'linux');
+  const r = spawnSync('/bin/sh', pick.args, { encoding: 'utf8', cwd: dir });
+  return { ...r, records: r.stdout.split('\n').filter(Boolean).map((line) => line.split('\0')) };
+};
+const searchFolder = (files) => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'bf-search-'));
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), text);
+  }
+  return dir;
+};
+
+test('the search script prints path, line and text, in or out of a repository, and leaves out what Git ignores', { skip: !gitHere && 'needs git' }, async (t) => {
+  const dir = searchFolder({ 'src/a b.txt': 'one\nsay "Hello" there\n', '.env': 'hello=1\n', 'out/gen.txt': 'hello\n', '.gitignore': 'out/\n' });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const expected = [['.env', '1', 'hello=1'], ['src/a b.txt', '2', 'say "Hello" there']];
+  const outside = await searchIn(dir, 'hello');
+  assert.equal(outside.status, 0, outside.stderr);
+  assert.deepEqual(outside.records.sort(), expected);
+  assert.deepEqual((await searchIn(dir, 'hello', { dotfiles: false })).records, [['src/a b.txt', '2', 'say "Hello" there']], 'outside a repository too');
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  assert.deepEqual((await searchIn(dir, 'hello')).records.sort(), expected, 'a new file is searched before it is added');
+  assert.deepEqual((await searchIn(dir, 'hello', { dotfiles: false })).records, [['src/a b.txt', '2', 'say "Hello" there']]);
+  assert.deepEqual((await searchIn(dir, '"Hello"', { matchCase: true })).records, [['src/a b.txt', '2', 'say "Hello" there']]);
+  assert.deepEqual((await searchIn(dir, 'hello', { matchCase: true })).records.map((r) => r[0]), ['.env']);
+  const none = await searchIn(dir, 'nothing like it');
+  assert.deepEqual([none.status, none.stdout, none.stderr], [0, '', '']);
+});
+
+test('the search script stops one record past the cap, keeps a file to its share, and cuts a long line', { skip: !gitHere && 'needs git' }, async (t) => {
+  const files = { 'long.txt': `needle ${'x'.repeat(5000)}\n`, 'many.txt': 'needle\n'.repeat(30) };
+  for (let i = 0; i < 9; i++) files[`f${i}.txt`] = 'needle\n';
+  const dir = searchFolder(files);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const all = await searchIn(dir, 'needle', { perFile: 3, max: 100, lineBytes: 60 });
+  assert.equal(all.records.filter((r) => r[0] === 'many.txt').length, 3);
+  const long = all.stdout.split('\n').find((line) => line.startsWith('long.txt'));
+  assert.equal(long.length, 60);
+  assert.equal(long.split('\0').length, 3, 'the separators survive the cut');
+  const capped = await searchIn(dir, 'needle', { perFile: 3, max: 4 });
+  assert.equal(capped.records.length, 5, 'one past the cap, so the caller knows there are more');
+});

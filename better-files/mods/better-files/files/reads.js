@@ -2,7 +2,7 @@
 // centre-tab location, filter, per-folder settings, and refillable row limit.
 import { spaces, panes, focused, exec, watchFolder, window } from "herdr";
 import { PER_FOLDER, TOTAL_ROWS, parseStatus, sortEntries } from "./model.js";
-import { pickIndex, pickListing } from "./shell.js";
+import { pickIndex, pickListing, pickSearchText } from "./shell.js";
 import { indexOf } from "./filter.js";
 
 const INDEX_BYTES = 4000000;
@@ -10,10 +10,16 @@ const INDEX_DEPTH = 12;
 // A home folder or /, which hold far more than a project, are searched less deep.
 const SHALLOW_DEPTH = 5;
 const SHALLOW_ROOT = /^\/(?:(?:home|Users)\/[^/]+|root)?$/;
-const REINDEX_MS = 30000;
+export const REINDEX_MS = 30000;
 // A folder that keeps changing, such as one an agent is writing in, is read again at most this often.
-const RESTALE_MS = 5000;
+export const RESTALE_MS = 5000;
 const SKIPPED = [".git", "node_modules", ".venv", "__pycache__", "target", "dist", ".next"];
+const SEARCH_TIMEOUT_MS = 10000;
+const NO_SH = "cannot start sh: program not found";
+// Machines whose Git is older than 2.38: its grep has no `-m`, so it's asked for more lines
+// and files/search.js keeps each file to its share.
+const NO_MAX_COUNT = /unknown switch [`']m'/;
+const gitWithoutMaxCount = new Set();
 
 // Every file under the folder, for the filter: Git's own list where there is one, so ignored
 // files stay out, else find without the folders that are usually huge, cut at a size. A folder
@@ -46,12 +52,43 @@ async function everyFile(root, on) {
     try {
       found = await exec("sh", ["-c", script, "index", String(depth), String(INDEX_BYTES)], { cwd: root, on });
     } catch (e) {
-      if (!on || !String(e).includes("cannot start sh: program not found")) throw e;
+      if (!on || !String(e).includes(NO_SH)) throw e;
       found = await windowsIndex();
     }
   }
   if (found.code !== 0) throw new Error(found.stderr || "Cannot list this folder.");
   return found.stdout;
+}
+
+// The lines holding the words, as the search contract in files/shell/posix.js prints them.
+// Another machine is asked with sh first, then PowerShell, as the index is.
+export async function grepText(query, options, root, on) {
+  const run = (platform) => {
+    const { program, args } = pickSearchText(query, options, platform);
+    return exec(program, args, { cwd: root, on, timeout: SEARCH_TIMEOUT_MS });
+  };
+  const search = async () => {
+    if (!on) return run(window()?.platform);
+    try {
+      return await run(null);
+    } catch (e) {
+      if (!String(e).includes(NO_SH)) throw e;
+      return run("windows");
+    }
+  };
+  const machine = on ?? "";
+  const unlimited = { ...options, perFile: null, max: options.max * options.perFile };
+  const limited = options;
+  if (gitWithoutMaxCount.has(machine)) options = unlimited;
+  let result = await search();
+  if (options === limited && !result.stdout && NO_MAX_COUNT.test(result.stderr ?? "")) {
+    gitWithoutMaxCount.add(machine);
+    options = unlimited;
+    result = await search();
+  }
+  const complaint = result.stderr?.trim().split("\n")[0];
+  if (!result.stdout && (result.code !== 0 || complaint)) throw new Error(complaint || "Cannot search this folder.");
+  return result.stdout;
 }
 
 // Each read of a folder is bounded, and the names come back null-separated, so no file name

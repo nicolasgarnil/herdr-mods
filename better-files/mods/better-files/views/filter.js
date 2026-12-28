@@ -1,9 +1,14 @@
-// The filter row under the header, and the matches it shows in place of the tree.
-import { h_flex } from "gpui-base";
+// The filter row under the header, and the matches it shows in place of the tree: files by
+// name, and, from views/search.js, lines of text.
+import { div } from "gpui-kit";
+import { h_flex, Scrollbar, v_virtual_list } from "gpui-base";
 import { findMatches, foldersTo, matchRows, MAX_INDEXED, MAX_MATCHES } from "../files/filter.js";
+import { ROW_HEIGHT } from "./tree.js";
 import { IconButton, Message, TextField } from "./ui.js";
 
 const thousands = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+const MATCHES = "files-matches";
 
 export const filterMethods = {
   filterText() {
@@ -28,12 +33,15 @@ export const filterMethods = {
     return this.matched;
   },
 
-  // Enter opens the marked match, else the first file that matches, as a click would.
+  // Enter opens the marked match, else the first file that matches, else the first line of
+  // text, as a click would.
   openFirstMatch(cx) {
-    const row = this.matches().rows.find((r) => r.relative === this.cursor);
+    const row = this.visibleRows().find((r) => r.relative === this.cursor);
     if (row) return this.activateRow(row, cx);
     const hit = this.matches().hits.find((h) => !h.dir);
-    if (hit) this.openFile(this.fileOf(hit.path), cx);
+    if (hit) return this.openFile(this.fileOf(hit.path), cx);
+    const line = this.textFound()?.rows.find((r) => r.kind === "line");
+    if (line) this.openFound(line, cx);
   },
 
   // A folder picked from the matches opens in the tree, with the filter cleared and the tree
@@ -88,13 +96,34 @@ export const filterMethods = {
   },
 
   matchesView(body, t) {
-    if (this.indexError) return body.child(Message(this.indexError, true));
-    const { hits, more, rows, index } = this.matches();
-    if (!index) return body.child(Message("Searching…"));
-    if (!hits.length) return body.child(Message("No matches."));
-    body.children(rows.map((r) => this.row(r.relative, r.name, r.dir, r.depth, t, r)));
-    if (more) body.child(Message(`Showing the first ${MAX_MATCHES} matches.`));
-    if (index.capped) body.child(Message(`This folder is large, so only part of it was searched (at most ${thousands(MAX_INDEXED)} files).`));
+    const { more, index } = this.matches();
+    const text = this.textFound();
+    const rows = this.visibleRows();
+    const problem = this.indexError ?? text?.problem;
+    // Only the rows on screen are drawn: a few hundred at once is more than Herdr gives a
+    // view the time to draw. A virtual list takes clicks for the whole list, not on a row.
+    if (rows.length) {
+      const list = v_virtual_list(
+        MATCHES,
+        rows.length,
+        ROW_HEIGHT,
+        (i) => rows[i].relative,
+        (range) => rows.slice(range.start, range.end).map((r) => this.foundRow(r, t)),
+      )
+        .on_item_click((key, cx) => {
+          this.cursor = key;
+          this.activateRow(rows.find((r) => r.relative === key), cx);
+        })
+        .track_scroll(this.foundScroll)
+        .size_full();
+      body.child(div().flex_1().min_h(0).min_w(0).relative().child(list).child(Scrollbar.vertical(MATCHES).viewport_from_layout().absolute().inset_0()));
+    }
+    if (problem) return body.child(Message(problem, true));
+    const searching = !index || this.textPending();
+    if (!rows.length) return body.child(Message(searching ? "Searching…" : "No matches."));
+    // With text on show, the headings count instead.
+    if (more && !text?.rows.length) body.child(Message(`Showing the first ${MAX_MATCHES} matches.`));
+    if (index?.capped) body.child(Message(`This folder is large, so only part of it was searched (at most ${thousands(MAX_INDEXED)} files).`));
     return body;
   },
 };

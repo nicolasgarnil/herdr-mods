@@ -27,13 +27,15 @@ export const keyMethods = {
   // Puts the marker on the row at `index` and scrolls it into view.
   markRow(index, cx, rows) {
     this.cursor = rows[index].relative;
-    this.treeScroll.scroll_to_item(index);
+    if (this.filterText()) this.foundScroll.scroll_to_item(index, "center");
+    else this.treeScroll.scroll_to_item(index);
     cx.notify();
   },
 
   // What a click on the row does: a file opens in the shared tab, a folder opens or closes,
-  // and a matching folder opens in the tree.
+  // a matching folder opens in the tree, and a line of text opens its file there.
   activateRow(row, cx) {
+    if (row.kind) return this.openFound(row, cx);
     if (!row.dir) this.openFile(this.fileOf(row.relative), cx);
     else if (this.filterText()) this.revealFolder(row.relative, cx);
     else this.toggleFolder(row.relative, cx);

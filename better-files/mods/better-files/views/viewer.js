@@ -103,12 +103,27 @@ export const viewerMethods = {
       this.code = null;
       this.hunks = [];
       this.openHunks = new Set();
+      this.foundLine = null;
+      this.jumpTo = 1;
       this.readFile(cx);
       this.readHunks(cx);
       cx.notify();
     }
+    this.followGoto(cx);
     this.publishHead();
     this.colorStep(cx);
+  },
+
+  // A line of text found asks for its line through the registry. The request is taken out once
+  // followed, or once another file is on show, so it's never followed twice.
+  followGoto(cx) {
+    const goto = this.viewerEntry()?.goto;
+    if (!goto || (goto.path === this.file?.path && this.text === undefined)) return;
+    this.setViewer(this.viewerId, { goto: null });
+    if (goto.path !== this.file?.path) return;
+    this.foundLine = goto.line;
+    this.jumpTo = goto.line;
+    cx.notify();
   },
 
   // Asked on every check, not just when the text changes: a commit clears marks without
@@ -250,7 +265,13 @@ export const viewerMethods = {
     )
       // A handler per list, not per row: Herdr's virtual lists allow no handlers in a row.
       .on_item_click((key, cx) => this.toggleChange(rows.find((row) => row.key === key), cx))
+      .track_scroll(this.lineScroll)
       .size_full();
+    if (this.jumpTo && rows.length) {
+      const at = rows.findIndex((row) => row.type !== "old" && row.type !== "removed" && row.number === this.jumpTo);
+      this.lineScroll.scroll_to_item(Math.max(0, at), this.jumpTo === 1 ? "top" : "center");
+      this.jumpTo = null;
+    }
     const widest = lines.reduce((most, line) => Math.max(most, line.length), 0);
     return div()
       .id("viewer-lines")
@@ -390,6 +411,7 @@ export const viewerMethods = {
       .w_full()
       .items_center()
       .when(Boolean(color), (el) => el.bg(`${color?.slice(0, 7)}26`))
+      .when(!old && row.number === this.foundLine, (el) => el.bg(`${t.accent.slice(0, 7)}40`))
       .when(Boolean(row.hunk?.old.length), (el) => el.cursor_pointer())
       .child(
         div()
@@ -498,8 +520,10 @@ export const viewerMethods = {
       .child(image(this.imageShown).flex_1().min_w(0).h_full());
   },
 
-  // Preview or Code, chosen per tab and kept in the registry, else the setting.
+  // Preview or Code, chosen per tab and kept in the registry, else the setting. A file opened
+  // at a line shows as code, where the line is, until Preview is picked or another file shown.
   markdownView() {
+    if (this.foundLine) return "code";
     return this.viewerEntry()?.markdown ?? this.markdownDefault ?? "preview";
   },
 
@@ -785,6 +809,7 @@ export const viewerMethods = {
     const markdown = Boolean(file && isMarkdown(file.path));
     const previewing = this.showsPreview();
     const showView = (view) => (cx) => {
+      if (view === "preview") this.foundLine = null;
       this.setViewer(this.viewerId, { markdown: view });
       cx.notify();
     };

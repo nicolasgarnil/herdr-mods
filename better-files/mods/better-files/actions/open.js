@@ -93,6 +93,15 @@ export const openMethods = {
     cx?.notify();
   },
 
+  // A line of text found: the file opens as a click opens it, and its viewer is asked for the
+  // line through the registry, since the viewer is another copy of the mod.
+  openFileAt(file, line, cx) {
+    this.openFile(file, cx);
+    const space = spaces().find((s) => s.active)?.id;
+    const viewer = this.liveViewers(space).find(([, entry]) => entry.file?.path === file.path);
+    if (viewer) this.setViewer(viewer[0], { goto: { path: file.path, line } });
+  },
+
   // A double-click: the shared tab holding this file becomes one you keep, and the next
   // click starts a new shared tab. A double-click has already been a click, so it never
   // needs a second tab of its own.

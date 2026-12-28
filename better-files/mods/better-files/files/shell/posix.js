@@ -55,7 +55,32 @@ type=$(curl -fsSL --max-time 20 --max-filesize 5000000 -o "$t" -w '%{content_typ
 case "$type" in *svg*) e=svg;; *png*) e=png;; *jpeg*|*jpg*) e=jpg;; *gif*) e=gif;; *webp*) e=webp;; *) exit 1;; esac
 mv -f -- "$t" "$2.$e" && printf %s "$2.$e"`;
 
+// --- Text search ---
+// Wire contract (every platform): one record per matching line, `path NUL line NUL text`, ended
+// by a newline and cut to about $2 bytes, so one long line can't crowd out the rest. At most $1
+// records: the caller asks for one past its cap, so overflow is visible. Paths are relative to
+// the folder. No match is an empty, successful listing; Git's own complaint comes on stderr.
+// The rest of the arguments are git grep's. In a repository it searches what Git doesn't
+// ignore, new files included; outside one, every file but those a .gitignore names.
+const SEARCH_TEXT = 'max=$1; bytes=$2; shift 2; if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then set -- --untracked "$@"; else set -- --no-index --exclude-standard "$@"; fi; git --no-optional-locks grep "$@" | LC_ALL=C cut -b "1-$bytes" | head -n "$max"';
+
+// git grep's arguments, the same on every platform: the words as plain text, not a pattern,
+// at most perFile lines from one file, no binary files, and no dotfiles when they're hidden.
+// With no perFile there's no limit, for a Git before 2.38, which has no `-m`.
+export const searchTextArgs = (query, { matchCase, dotfiles, perFile }) => [
+  "-nIF",
+  "-z",
+  ...(perFile ? ["-m", String(perFile)] : []),
+  ...(matchCase ? [] : ["-i"]),
+  "-e",
+  query,
+  "--",
+  ".",
+  ...(dotfiles ? [] : [":(exclude).*", ":(exclude)*/.*"]),
+];
+
 export const posix = {
+  searchText: (query, options) => ({ program: "sh", args: ["-c", SEARCH_TEXT, "search-text", String(options.max + 1), String(options.lineBytes), ...searchTextArgs(query, options)] }),
   listing: (path, perFolder) => ({ program: "sh", args: ["-c", listingSh(perFolder), "files", path] }),
   cleanupListing: (path, offset) => ({ program: "sh", args: ["-c", CLEANUP_LISTING, "cleanup-list", path, String(offset)] }),
   copyImage: (src, cacheDir, start, ext, old, retain = false) => ({ program: "sh", args: ["-c", COPY_IMAGE, "copy-image", src, cacheDir, start, ext, old, ...(retain ? ["retain"] : [])] }),

@@ -1,7 +1,7 @@
 // Windows: PowerShell 5.1 for everything, with the `& { … } '<arg>'` scriptblock
 // wrapper (required on 5.1 because bare trailing -Command args are appended to the
 // command text). Each command keeps the wire contract its POSIX twin has.
-import { BUSY } from "./posix.js";
+import { BUSY, searchTextArgs } from "./posix.js";
 
 export const psQuote = (s) => "'" + String(s).replace(/['‘’‚‛]/g, "$&$&") + "'";
 
@@ -129,6 +129,10 @@ try {
     [Console]::Out.Write($copy)
   } finally { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
 } catch { exit 1 } finally { Remove-Item -LiteralPath "$base.part" -Force -ErrorAction SilentlyContinue }`;
+// The text search contract (see SEARCH_TEXT in posix.js): git grep itself, with PowerShell
+// cutting each record and stopping one past the cap. PowerShell 5.1 drops a double quote in an
+// argument it hands to a program, so each is escaped the way git.exe reads it.
+const SEARCH_TEXT_PS = `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $max=[int]$args[0]; $chars=[int]$args[1]; $rest=@($args[2..($args.Count-1)] | ForEach-Object { $_ -replace '(\\\\*)"','$1$1\\"' }); & git rev-parse --is-inside-work-tree 2>$null | Out-Null; if ($LASTEXITCODE -eq 0) { $mode=@('--untracked') } else { $mode=@('--no-index','--exclude-standard') }; & git --no-optional-locks grep @mode @rest | Select-Object -First $max | ForEach-Object { $record=[string]$_; if ($record.Length -gt $chars) { $record=$record.Substring(0,$chars) }; [Console]::Out.Write($record + [char]10) }; exit 0`;
 const psData = (s) => `'${encodeURIComponent(s).replaceAll("'", "%27")}'`;
 
 export const windows = {
@@ -136,6 +140,7 @@ export const windows = {
   listing: (path, perFolder) => powershell(listingPs(perFolder), [path]),
   cleanupListing: (path, offset) => powershell(CLEANUP_LISTING_PS, [path, offset]),
   index: (root, depth, bytes) => powershell(INDEX_PS, [root, depth, bytes]),
+  searchText: (query, options) => powershell(SEARCH_TEXT_PS, [options.max + 1, options.lineBytes, ...searchTextArgs(query, options)]),
   copyImage: (src, cacheDir, start, ext, old, retain = false) => powershell(COPY_IMAGE_PS, [src, cacheDir, start, ext, old, ...(retain ? ["retain"] : [])]),
   fetchImage: (url, base) => ({
     program: "powershell.exe",

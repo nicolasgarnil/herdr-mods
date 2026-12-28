@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const root = path.join(__dirname, '../mods/better-files');
-const FILES = ['settings.js', 'files/model.js', 'files/file-icons.js', 'files/filter.js', 'views/ui.js', 'files/shell/posix.js', 'files/shell/macos.js', 'files/shell/windows.js', 'files/shell/linux.js', 'files/shell.js', 'files/reads.js', 'actions/open.js', 'actions/outside.js', 'actions/agents.js', 'actions/menus.js', 'views/tree.js', 'views/filter.js', 'views/tools.js', 'views/keys.js', 'views/viewer.js', 'views/context-menu.js', 'main.js'];
+const FILES = ['settings.js', 'files/model.js', 'files/file-icons.js', 'files/filter.js', 'files/search.js', 'views/ui.js', 'files/shell/posix.js', 'files/shell/macos.js', 'files/shell/windows.js', 'files/shell/linux.js', 'files/shell.js', 'files/reads.js', 'actions/open.js', 'actions/outside.js', 'actions/agents.js', 'actions/menus.js', 'views/tree.js', 'views/filter.js', 'views/search.js', 'views/tools.js', 'views/keys.js', 'views/viewer.js', 'views/context-menu.js', 'main.js'];
 // syntax.js keeps a scope of its own, as a module does: its languageOf isn't model.js's.
 const lexer = fs.readFileSync(path.join(root, 'syntax.js'), 'utf8').replace(/^export /gm, '');
 const source = `const { highlightLines, tokenizeLine, syntaxColors, languageOf: lexerLanguage, WHOLE_FILE_LINES, fenceLanguage } = (() => {\n${lexer}\nreturn { highlightLines, tokenizeLine, syntaxColors, languageOf, WHOLE_FILE_LINES, fenceLanguage };\n})();\n`
@@ -15,16 +15,16 @@ const source = `const { highlightLines, tokenizeLine, syntaxColors, languageOf: 
     .replace(/^import\s+[\s\S]*?;$/gm, '')
     .replace(/^export default (\w+);$/m, 'globalThis.Mod = $1;')
     .replace(/^export /gm, '')
-  + '\nObject.assign(globalThis, { parseStatus, markKey, holdsChange, parseHunks, buildRows, highlightLines, tokenizeLine, lexerLanguage, viewable, languageOf, sortEntries, markdownBlocks, frontMatter, resolvePath, isMarkdown, MAX_CHARS, indexOf, findMatches, matchRows, foldersTo, MAX_INDEXED, MAX_MATCHES, COPY_IMAGE, PER_FOLDER, expandTabs, fileLinesOf });';
+  + '\nObject.assign(globalThis, { parseStatus, markKey, holdsChange, parseHunks, buildRows, highlightLines, tokenizeLine, lexerLanguage, viewable, languageOf, sortEntries, markdownBlocks, frontMatter, resolvePath, isMarkdown, MAX_CHARS, indexOf, findMatches, matchRows, foldersTo, MAX_INDEXED, MAX_MATCHES, textRows, excerpt, COPY_IMAGE, PER_FOLDER, expandTabs, fileLinesOf });';
 
 const TREE = { '/repo': [['d', 'src'], ['f', 'b.md'], ['f', 'a.md']], '/repo/src': [['f', 'main.go']] };
 
 // Every file under /repo, as git ls-files -z would list it.
 const EVERY = 'a.md\0b.md\0new.txt\0src/main.go\0';
 
-function world({ pictures = {}, spaceFolder = '/repo', focusOn = null, storage = {}, everything = EVERY, deleted = '', found = '', copyImage, diff = '', layout = {}, mode = 'sidebar', viewer, file, target, tree = TREE, status = ' M b.md\0M  src/main.go\0?? new.txt\0', editors = ['dev.zed.Zed'], top = '/repo', machine = null, cwd = '/repo', texts = {}, agents = [], known = [], sharedInit = {}, hcResult, execOverride, platform = 'macos', watchOverride, readOverride, checking = false } = {}) {
+function world({ pictures = {}, spaceFolder = '/repo', focusOn = null, storage = {}, everything = EVERY, deleted = '', found = '', grep = () => '', copyImage, diff = '', layout = {}, mode = 'sidebar', viewer, file, target, tree = TREE, status = ' M b.md\0M  src/main.go\0?? new.txt\0', editors = ['dev.zed.Zed'], top = '/repo', machine = null, cwd = '/repo', texts = {}, agents = [], known = [], sharedInit = {}, hcResult, execOverride, platform = 'macos', watchOverride, readOverride, checking = false } = {}) {
   const store = new Map(Object.entries(sharedInit));
-  const ran = [], execs = [], sent = [], clipboard = [], closed = [], overlays = [], urls = [], scrolled = [];
+  const ran = [], execs = [], sent = [], clipboard = [], closed = [], overlays = [], urls = [], scrolled = [], jumps = [];
   const live = { pictures: { ...pictures }, layout, panes: [{ pane: 'p1', tab: 'tab1', cwd, terminal: 'term1' }, ...(focusOn ? [focusOn] : [])], focused: focusOn ? { space: 's', tab: focusOn.tab, pane: focusOn.pane, cwd: null } : { space: 's', tab: 'tab1', pane: 'p1', cwd, terminal: 'term1' }, agents, texts: { ...texts } };
   const timers = [], later = [], watchCalls = [];
   const kept = new Map(Object.entries(storage));
@@ -74,7 +74,7 @@ function world({ pictures = {}, spaceFolder = '/repo', focusOn = null, storage =
   const state = (o = {}) => ({ text: o.value ?? '', opts: o, sets: 0, handlers: {}, value() { return this.text; }, set_value(v) { this.text = v; this.sets++; this.handlers.change?.({}, cx); }, on(ev, fn) { this.handlers[ev] = fn; }, focus() { take(this); }, get focused() { return holder === this; }, release() { this.released = true; } });
   const context = {
     View: class {}, div: el, svg: (p) => { const e = el(); e.svgPath = p; e.child(`svg:${p}`); return e; }, image: (p) => { const e = el(); e.child(`image:${p}`); return e; }, h_flex: el, v_flex: el,
-    Popover: { new: (id) => el().id(id) }, Textarea: { new: () => el() }, TextareaState: { new: state }, Input: { new: () => el() }, InputState: { new: state }, ScrollHandle: { new: () => ({ scroll_to_item: (i) => scrolled.push(i) }) },
+    Popover: { new: (id) => el().id(id) }, Textarea: { new: () => el() }, TextareaState: { new: state }, Input: { new: () => el() }, InputState: { new: state }, ScrollHandle: { new: () => ({ scroll_to_item: (i) => scrolled.push(i) }) }, VirtualListScrollHandle: { new: () => ({ scroll_to_item: (i, where) => jumps.push([i, where]) }) },
     Scrollbar: { vertical: () => el() }, TextView: { markdown: (id, text) => el().id(id).child(`md:${text}`) }, v_virtual_list: (_id, count, sizes, key, render) => { const e = el().id('viewer-list'); if (Array.isArray(sizes) && sizes.length !== count) throw new Error('sizes'); for (let i = 0; i < count; i++) key(i); e.children(render({ start: 0, end: Math.min(count, 60) })); return e; }, Editor: { new: (s) => el().child(s.text) }, EditorState: { new: (o) => { const s = state(o); context.lastCode = s; return s; } },
     theme: () => new Proxy({}, { get: (_t, k) => `#${String(k)}` }),
     settings: () => ({ font_family: 'Code', font_size: 14 }), window: () => ({ platform }),
@@ -106,6 +106,7 @@ function world({ pictures = {}, spaceFolder = '/repo', focusOn = null, storage =
       }
       if (bin === 'sh' && args[2] === 'copy-image') return (typeof copyImage === 'function' ? copyImage(args) : copyImage) ?? { code: 0, stdout: `${args[5]}-${live.pictures[args[3]] ?? '111-3'}.${args[6]}` };
       if (bin === 'sh' && args[2] === 'index') return { code: 0, stdout: found };
+      if (bin === 'sh' && args[2] === 'search-text') return Promise.resolve(grep(args)).then((out) => (typeof out === 'string' ? { code: 0, stdout: out, stderr: '' } : out));
       if (bin === 'git' && args.includes('--deleted')) return top ? { code: 0, stdout: deleted } : { code: 128, stdout: '' };
       if (bin === 'git' && args.includes('ls-files')) return top ? { code: 0, stdout: everything } : { code: 128, stdout: '' };
       if (bin === 'sh' && args[2] === 'fetch-image') return { code: 0, stdout: `${args[4]}.svg` };
@@ -124,7 +125,7 @@ function world({ pictures = {}, spaceFolder = '/repo', focusOn = null, storage =
   mod.init({}, cx);
   const flush = async () => { for (let i = 0; i < 25; i++) await new Promise(setImmediate); };
   const command = async (name) => { for (let i = 0; i < 25 && !waiting.length; i++) await new Promise(setImmediate); waiting.shift()(name); await flush(); };
-  return { mod, cx, store, kept, command, ran, execs, sent, clipboard, closed, overlays, urls, scrolled, later, timers, watchCalls, live, context, flush, tick: () => { for (const fn of timers) fn(cx); } };
+  return { mod, cx, store, kept, command, ran, execs, sent, clipboard, closed, overlays, urls, scrolled, jumps, later, timers, watchCalls, live, context, flush, tick: () => { for (const fn of timers) fn(cx); } };
 }
 const ready = async (o) => { const h = world(o); await h.flush(); return h; };
 const find = (node, id) => (node?.elementId === id ? node : node?.nodes?.map((n) => find(n, id)).find(Boolean));
@@ -136,7 +137,16 @@ const color = (h) => {
   for (let at; (at = h.later.findIndex(([ms]) => ms === 16)) >= 0; steps++) h.later.splice(at, 1)[0][1](h.cx);
   return steps;
 };
-const click = (h, id, event = { click_count: 1 }) => { const node = find(h.mod.render(), id); assert.ok(node, `no ${id}`); assert.ok(node.handlers.click, `${id} isn't clickable`); node.handlers.click(event, h.cx); };
+// A row of the filter's matches has no handler of its own: its list takes the click.
+const click = (h, id, event = { click_count: 1 }) => {
+  const drawn = h.mod.render();
+  const node = find(drawn, id);
+  assert.ok(node, `no ${id}`);
+  const list = find(drawn, 'viewer-list');
+  if (!node.handlers.click && list?.handlers.item && id.startsWith('files-row-')) return list.handlers.item(id.slice('files-row-'.length), h.cx);
+  assert.ok(node.handlers.click, `${id} isn't clickable`);
+  node.handlers.click(event, h.cx);
+};
 const tabs = (h) => h.ran.filter(([n]) => n === 'tab.new');
 const viewers = (h) => Object.values(h.store.get('better-files.viewers') ?? {});
 const AGENT = (address, over = {}) => ({ address, space: 's', tab_name: `Agent ${address}`, status: 'idle', program: { key: 'claude' }, ...over });
@@ -1431,8 +1441,11 @@ test('the preview draws code blocks, rows of badges from the web, and jumps to a
   assert.ok(!h.execs.some((e) => e[0] === 'rm' && e.some((a) => /web-/.test(a))), 'closing keeps the shared downloads');
 });
 
-const typeFilter = async (h, text) => { h.mod.filter.set_value(text); await h.flush(); };
-const rowIds = (h) => (find(h.mod.render(), 'files-list').nodes ?? []).map((n) => n.elementId).filter((id) => typeof id === 'string');
+// Types, then waits out the pause the text search takes after the last key.
+const settle = async (h) => { for (let at; (at = h.later.findIndex(([ms]) => ms === 150)) >= 0; ) h.later.splice(at, 1)[0][1](h.cx); await h.flush(); };
+const typeFilter = async (h, text) => { h.mod.filter.set_value(text); await h.flush(); await settle(h); };
+// The rows on show: the tree's, or while filtering the first of the matches' virtual list.
+const rowIds = (h) => { const drawn = h.mod.render(); return ((find(drawn, 'viewer-list') ?? find(drawn, 'files-list')).nodes ?? []).map((n) => n.elementId).filter((id) => typeof id === 'string'); };
 
 test('the filter index lists every file once, with the folders they are in', async () => {
   const { context: m } = await ready();
@@ -1530,7 +1543,8 @@ test('Enter skips a matching folder for the first matching file, and a long list
   assert.equal(tabs(h)[0][1].name, 'doc.md');
   const many = await ready({ everything: Array.from({ length: 250 }, (_, i) => `n${i}.md`).join('\0') + '\0' });
   await typeFilter(many, '.md');
-  assert.equal(rowIds(many).length, 200);
+  assert.equal(many.mod.visibleRows().length, 200);
+  assert.equal(rowIds(many).length, 60, 'only the rows on screen are drawn');
   assert.equal(strings(find(many.mod.render(), 'files-list').nodes.at(-1)), 'Showing the first 200 matches.');
 });
 
@@ -2654,4 +2668,160 @@ test('with no tab shown, the tree takes a terminal in the space, not a pane from
   h.mod.place = null;
   h.tick();
   assert.equal(h.mod.root, '/repo/src');
+});
+
+// --- Text search ---
+
+// What the search command prints: path NUL line NUL text, a record a line.
+const record = (path, line, text) => `${path}\0${line}\0${text}\n`;
+const searches = (h) => h.execs.filter((e) => e[0] === 'sh' && e[3] === 'search-text').map((e) => e.slice(4));
+
+test('the filter box finds text too: the best files each on a row, then each file\'s lines, and a line opens its file there', async () => {
+  const h = await ready({ grep: () => record('src/main.go', 7, '  call(main)') + record('src/main.go', 9, 'main()') + record('b.md', 3, 'the main thing') });
+  await typeFilter(h, 'main');
+  assert.deepEqual(searches(h), [['201', '1000', '-nIF', '-z', '-m', '10', '-i', '-e', 'main', '--', '.']]);
+  const text = ['files-row-/text', 'files-row-/text/src/main.go', 'files-row-/line/7/src/main.go', 'files-row-/line/9/src/main.go', 'files-row-/text/b.md', 'files-row-/line/3/b.md'];
+  assert.deepEqual(rowIds(h), ['files-row-/files', 'files-row-src/main.go', ...text]);
+  assert.match(strings(find(h.mod.render(), 'files-row-/files')), /^Files 1 /);
+  assert.match(strings(find(h.mod.render(), 'files-row-/text')), /^Text 3$/);
+  assert.match(strings(find(h.mod.render(), 'files-row-src/main.go')), /main\.go src M$/, 'a matching file is a row of the tree\'s, with its folder beside it');
+  assert.match(strings(find(h.mod.render(), 'files-row-/text/src/main.go')), /main\.go src 2$/);
+  assert.equal(strings(find(h.mod.render(), 'files-row-/line/7/src/main.go')), '7 call( main )');
+  click(h, 'files-row-/line/9/src/main.go');
+  assert.equal(tabs(h)[0][1].name, 'main.go');
+  const [viewer] = Object.values(h.store.get('better-files.viewers'));
+  assert.deepEqual({ ...viewer.goto }, { path: '/repo/src/main.go', line: 9 });
+  assert.equal(viewer.markdown, undefined, 'the tab\'s Preview or Code choice is left alone');
+  click(h, 'files-row-/files');
+  assert.deepEqual(rowIds(h), ['files-row-/files', 'files-row-src', 'files-row-src/main.go', ...text], 'the heading opens the files as a tree');
+});
+
+test('Enter opens the first matching file, or with none the first line of text, and the arrows reach the text', async () => {
+  const h = await ready({ grep: () => record('b.md', 3, 'say hello') });
+  await typeFilter(h, 'hello');
+  assert.deepEqual(rowIds(h), ['files-row-/text', 'files-row-/text/b.md', 'files-row-/line/3/b.md']);
+  h.mod.filter.handlers.submit({}, h.cx);
+  assert.deepEqual({ ...Object.values(h.store.get('better-files.viewers'))[0].goto }, { path: '/repo/b.md', line: 3 });
+  h.mod.filter.focus();
+  h.mod.filter.handlers.focus({}, h.cx);
+  keyOn(h, 'files-filter', 'down');
+  keyOn(h, 'files-filter', 'down');
+  assert.deepEqual(marked(h), ['/text/b.md']);
+  assert.deepEqual(h.jumps.at(-1), [1, 'center'], 'the marker scrolls to the row\'s place in the list');
+});
+
+test('text is searched after a pause, one search at a time, and the newest words last', async () => {
+  const waiting = [];
+  const h = await ready({ grep: () => new Promise((done) => waiting.push(done)) });
+  h.mod.filter.set_value('a');
+  await settle(h);
+  assert.deepEqual(searches(h), [], 'one letter is too little');
+  h.mod.filter.set_value('ab');
+  await h.flush();
+  assert.deepEqual(searches(h), [], 'not while typing');
+  assert.match(strings(find(h.mod.render(), 'files-list')), /Searching…$/);
+  await settle(h);
+  assert.equal(searches(h).length, 1);
+  await typeFilter(h, 'abc');
+  await typeFilter(h, 'abcd');
+  h.tick();
+  assert.equal(searches(h).length, 1, 'the first search is still out');
+  waiting.shift()(record('b.md', 1, 'ab'));
+  await h.flush();
+  assert.deepEqual(searches(h).map((args) => args[args.indexOf('-e') + 1]), ['ab', 'abcd'], 'abc was never searched');
+  assert.deepEqual(rowIds(h), ['files-row-/text', 'files-row-/text/b.md', 'files-row-/line/1/b.md'], 'the older lines stay until the newer are in');
+  waiting.shift()('');
+  await h.flush();
+  assert.match(strings(find(h.mod.render(), 'files-list')), /^No matches\.$/);
+  h.tick();
+  assert.equal(searches(h).length, 2, 'the same words are not searched again');
+});
+
+test('a capital letter matches case, hidden dotfiles are left out of the search, and the button searches again', async () => {
+  const h = await ready({ storage: { 'better-files.dotfiles': 'false' } });
+  await typeFilter(h, 'Main');
+  assert.deepEqual(searches(h)[0].slice(2), ['-nIF', '-z', '-m', '10', '-e', 'Main', '--', '.', ':(exclude).*', ':(exclude)*/.*']);
+  click(h, 'files-tool-dotfiles');
+  h.tick();
+  await h.flush();
+  assert.equal(searches(h).length, 2);
+  assert.equal(searches(h)[1].includes(':(exclude).*'), false);
+});
+
+test('many matching files show their best six above the text until their heading is opened, and a search that fails says why', async () => {
+  const everything = Array.from({ length: 250 }, (_, i) => `n${i}.md`).join('\0') + '\0';
+  const h = await ready({ everything, grep: () => record('n1.md', 2, 'a .md link') });
+  await typeFilter(h, '.md');
+  assert.equal(rowIds(h).length, 1 + 6 + 3);
+  assert.match(strings(find(h.mod.render(), 'files-row-/files')), /^Files 200\+/);
+  click(h, 'files-row-/files');
+  assert.equal(h.mod.visibleRows().length, 1 + 200 + 3);
+  await typeFilter(h, '.m');
+  assert.equal(rowIds(h).length, 1 + 6 + 3, 'new words close the heading');
+  const failed = await ready({ grep: () => ({ code: 0, stdout: '', stderr: 'fatal: bad\nmore' }) });
+  await typeFilter(failed, 'main');
+  assert.deepEqual(rowIds(failed), ['files-row-src', 'files-row-src/main.go']);
+  assert.match(strings(find(failed.mod.render(), 'files-list')), /fatal: bad$/);
+});
+
+test('found text keeps 200 lines, drops a record cut short, counts a file\'s lines, and shows a match far along its line', async () => {
+  const { context: m } = await ready();
+  const many = m.textRows(Array.from({ length: 201 }, (_, i) => record(`f${Math.floor(i / 10)}.md`, i + 1, 'x')).join('') + 'cut/short\x004', 'x');
+  assert.equal(many.lines, 200);
+  assert.equal(many.more, true);
+  assert.equal(many.rows.filter((r) => r.kind === 'file').length, 20);
+  assert.equal(many.rows[0].lines, 10);
+  assert.equal(m.textRows(record('a.md', 1, 'x'), 'x').more, false);
+  const one = m.textRows(Array.from({ length: 15 }, (_, i) => record('big.md', i + 1, 'x')).join('') + record('b.md', 1, 'x'), 'x');
+  assert.deepEqual([one.lines, one.more, one.rows[0].lines], [11, false, 10], 'a file keeps to its share even when Git sent more');
+  const far = m.excerpt(`${'a'.repeat(300)} Needle ${'b'.repeat(300)}`, 'needle');
+  assert.equal(far.before.length, 41);
+  assert.ok(far.before.startsWith('…'));
+  assert.equal(far.match, 'Needle');
+  assert.deepEqual(JSON.parse(JSON.stringify(m.excerpt('  no match here  ', 'Needle'))), { before: 'no match here', match: '', after: '' });
+});
+
+test('a viewer asked for a line scrolls to it once, marks it, and shows Markdown as code until Preview is picked', async () => {
+  const file = { path: '/repo/a.md', root: '/repo', on: null };
+  const entry = { space: 's', file, preview: true, tab: null, at: Date.now(), goto: { path: file.path, line: 3 } };
+  const h = world({ mode: 'viewer', viewer: 'v', file, texts: { '/repo/a.md': '# one\n\ntwo\nthree\n' }, sharedInit: { 'better-files.viewers': { v: entry } } });
+  await h.flush();
+  h.tick();
+  assert.equal(h.store.get('better-files.viewers').v.goto, null, 'followed once: a reload doesn\'t jump again');
+  assert.ok(find(h.mod.render(), 'viewer-lines'), 'the line is in the code view');
+  assert.deepEqual(h.jumps.at(-1), [2, 'center']);
+  assert.equal(h.store.get('better-files.viewers').v.markdown, undefined);
+  click(h, 'viewer-view-preview');
+  assert.ok(find(h.mod.render(), 'viewer-preview'));
+  h.store.set('better-files.viewers', { v: { ...entry, goto: { path: '/repo/other.md', line: 9 } } });
+  h.tick();
+  assert.equal(h.store.get('better-files.viewers').v.goto, null, 'a request for a file no longer on show is dropped');
+  assert.ok(find(h.mod.render(), 'viewer-preview'));
+});
+
+test('text found is searched again once the folder changes, at most every 5 seconds, and every 30 otherwise', async () => {
+  const h = await ready({ grep: () => record('b.md', 1, 'main') });
+  await typeFilter(h, 'main');
+  const again = async () => { h.tick(); await h.flush(); return searches(h).length; };
+  assert.equal(await again(), 1);
+  h.mod.changes = (h.mod.changes ?? 0) + 1;
+  assert.equal(await again(), 1, 'not straight after the last search');
+  h.mod.search.found.at = Date.now() - 6000;
+  assert.equal(await again(), 2);
+  h.mod.search.found.at = Date.now() - 6000;
+  assert.equal(await again(), 2, 'nothing changed since');
+  h.mod.search.found.at = Date.now() - 31000;
+  assert.equal(await again(), 3);
+});
+
+test('a Git with no -m for grep is asked again without it, and each file still keeps to its share', async () => {
+  const lines = Array.from({ length: 12 }, (_, i) => record('b.md', i + 1, 'main')).join('') + record('src/main.go', 1, 'main');
+  const grep = (args) => (args.includes('-m') ? { code: 129, stdout: '', stderr: "error: unknown switch `m'\nusage: git grep" } : lines);
+  const h = await ready({ grep });
+  await typeFilter(h, 'main');
+  assert.deepEqual(searches(h).map((args) => [args[0], args.includes('-m')]), [['201', true], ['2001', false]]);
+  assert.match(strings(find(h.mod.render(), 'files-row-/text/b.md')), /b\.md\s+10\+$/);
+  assert.match(strings(find(h.mod.render(), 'files-row-/text')), /^Text 11$/);
+  await typeFilter(h, 'mai');
+  assert.equal(searches(h).length, 3, 'it is not asked with -m again');
 });

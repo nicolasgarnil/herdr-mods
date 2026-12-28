@@ -1,6 +1,7 @@
 // Platform seam for every shell-out in this mod. Each platform's commands live in
 // files/shell/<platform>.js as one object with the same methods (listing, cleanupListing,
-// copyImage, fetchImage, removeCopies, openInEditor, openWithDefault, reveal, detectEditors, fileManager);
+// copyImage, fetchImage, removeCopies, openInEditor, openWithDefault, reveal, detectEditors, fileManager,
+// searchText);
 // this file only picks the object. To support a platform, add its file and its entry below.
 // Herdr only says what this computer runs, so anything else gets macOS's commands.
 import { BUSY, COPY_IMAGE } from "./shell/posix.js";
@@ -23,6 +24,8 @@ export const pickOpenWithDefault = (path, platform) => shellFor(platform).openWi
 export const pickReveal = (path, platform) => shellFor(platform).reveal(path);
 // Only Windows builds its file index with one command; other platforms walk the tree with listings.
 export const pickIndex = (root, depth, bytes) => windows.index(root, depth, bytes);
+// options: { matchCase, dotfiles, perFile, max, lineBytes }.
+export const pickSearchText = (query, options, platform) => shellFor(platform).searchText(query, options);
 export const pickDetectEditors = (baseEditors, extra, platform) => shellFor(platform).detectEditors([...baseEditors, ...extra]);
 
 // --- A file manager of the person's own (settings.fileManager) ---

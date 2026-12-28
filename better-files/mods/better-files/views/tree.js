@@ -9,9 +9,10 @@ import { editorId, foundEditors, ownFileManager } from "../actions/outside.js";
 import { agentName } from "../actions/agents.js";
 import { TEXT, Badge, Button, Chevron, FileIcon, Icon, markColor, IconButton, Message, Panel, PanelHeader, StatusLetter, TextBox } from "./ui.js";
 
-const INDENT = 14;
+export const INDENT = 14;
+export const ROW_HEIGHT = 26;
 // Every row has a border, so the marker's doesn't move the text.
-const CLEAR = "#00000000";
+export const CLEAR = "#00000000";
 const FOLDER_LABEL = 28;
 
 // The folder on show, short enough to leave the refresh button room.
@@ -61,8 +62,27 @@ export const treeMethods = {
     else this.openFile(file, cx);
   },
 
-  // match: the row's place among the filter's matches, which decides whether it shows open.
-  row(relative, name, dir, depth, t, match = null) {
+  // A row of the tree, to click, drag and right-click.
+  row(relative, name, dir, depth, t) {
+    const path = `${this.root}/${relative}`;
+    return this.rowLook(relative, name, dir, depth, t)
+      .drag_paths([path], { on: this.on ?? null })
+      .on_click((event, cx) => {
+        this.cursor = relative;
+        this.treeFocus.focus();
+        if (!dir) this.clickFile(relative, event, cx);
+        else if (event?.click_count !== 2) this.toggleFolder(relative, cx);
+      })
+      .on_mouse_down("right", (_e, cx) => {
+        cx.stop_propagation();
+        this.showRowMenu(this.targetOf(relative, dir));
+      });
+  },
+
+  // How a row looks, with no handlers of its own: the filter's matches are rows of a virtual
+  // list, which allows none. match: the row's place among the matches, which decides whether
+  // it shows open, and the folder to name beside it when it isn't drawn under its folders.
+  rowLook(relative, name, dir, depth, t, match = null) {
     const path = `${this.root}/${relative}`;
     const open = match ? match.open : this.folders.has(relative);
     const change = this.marks[markKey(path)];
@@ -71,7 +91,7 @@ export const treeMethods = {
     const marked = relative === this.cursor && this.showsCursor();
     return h_flex()
       .id(`files-row-${relative}`)
-      .h(26)
+      .h(ROW_HEIGHT)
       .flex_none()
       .pl(8 + depth * INDENT)
       .pr(8)
@@ -83,31 +103,21 @@ export const treeMethods = {
       .border_color(marked ? t.accent : CLEAR)
       .text_size(TEXT.small)
       .cursor_pointer()
-      .drag_paths([path], { on: this.on ?? null })
       .when(selected, (el) => el.bg(t.selected))
       .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_click((event, cx) => {
-        this.cursor = relative;
-        if (!this.filterText()) this.treeFocus.focus();
-        if (!dir) this.clickFile(relative, event, cx);
-        else if (match) this.revealFolder(relative, cx);
-        else if (event?.click_count !== 2) this.toggleFolder(relative, cx);
-      })
-      .on_mouse_down("right", (_e, cx) => {
-        cx.stop_propagation();
-        this.showRowMenu(this.targetOf(relative, dir));
-      })
       .child(dir ? Chevron(open) : div().w(14).flex_none())
       .child(FileIcon({ icons: this.fileIcons, path, dir, open, color: t.muted, t }))
       .child(
         div()
-          .flex_1()
           .min_w(0)
           .truncate()
+          .when(!match?.folder, (el) => el.flex_1())
+          .when(Boolean(match?.folder), (el) => el.flex_none())
           .when(Boolean(color), (el) => el.text_color(color))
           .when(Boolean(match && !match.hit && !color), (el) => el.text_color(t.dim))
           .child(name),
       )
+      .when(Boolean(match?.folder), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(match.folder)))
       .when(Boolean(change), (el) => el.child(StatusLetter(change.mark)))
       .when(dir && holdsChange(this.marks, path), (el) =>
         el.child(div().size(6).flex_none().rounded(3).bg(t.ansi3)),
@@ -116,7 +126,7 @@ export const treeMethods = {
 
   // The rows on show, in order, as data: what the tree draws and what the keys move through.
   visibleRows() {
-    if (this.filterText()) return this.matches().rows;
+    if (this.filterText()) return this.searchRows();
     const out = [];
     const walk = (prefix, depth) => {
       for (const entry of this.entries.get(prefix) ?? []) {

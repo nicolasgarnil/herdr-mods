@@ -6,16 +6,17 @@
 //   files/reads.js        the folder tree and Git's view of it
 //   files/file-icons.js   Better Icons' pictures, when it's installed
 //   files/filter.js       what the filter matches, from a list of every file
+//   files/search.js       the lines of text the filter box finds, as rows
 //   actions/open.js       opening tabs, and handing a file to Better Changes
 //   actions/outside.js    code editors, Finder/Explorer/the file manager
 //   actions/agents.js     sending a file to an agent
 //   actions/menus.js      popup menus
-//   views/tree.js, filter.js, tools.js, viewer.js, context-menu.js   the drawing
+//   views/tree.js, filter.js, search.js, tools.js, viewer.js, context-menu.js   the drawing
 //   views/keys.js         the tree from the keyboard
 // files/model.js says what the data means; views/ui.js holds every look but the token
 // colours: syntax.js colours the file view's code, and Better Changes has the same file.
 import { View } from "gpui-kit";
-import { InputState, ScrollHandle, TextareaState } from "gpui-base";
+import { InputState, ScrollHandle, TextareaState, VirtualListScrollHandle } from "gpui-base";
 import { appHome, checking, exec, nextCommand, props, setShared, shared, spaces, window } from "herdr";
 import { loadSettings, duration } from "./settings.js";
 import { followFileIcons } from "./files/file-icons.js";
@@ -27,6 +28,7 @@ import { agentMethods } from "./actions/agents.js";
 import { menuMethods } from "./actions/menus.js";
 import { treeMethods } from "./views/tree.js";
 import { filterMethods } from "./views/filter.js";
+import { newSearch, searchMethods } from "./views/search.js";
 import { savedDotfiles, toolMethods } from "./views/tools.js";
 import { keyMethods } from "./views/keys.js";
 import { viewerMethods } from "./views/viewer.js";
@@ -81,6 +83,7 @@ class BetterFiles extends View {
     this.openHunks = new Set();
     // The preview's position, so an `#anchor` link can scroll it. A handle must be made here.
     this.previewScroll = ScrollHandle.new();
+    this.lineScroll = VirtualListScrollHandle.new();
     this.syncViewer(cx);
     cx.timer.every(SYNC_MS, (cx) => this.syncViewer(cx));
     cx.spawn(async (cx) => {
@@ -111,12 +114,11 @@ class BetterFiles extends View {
     this.marks = {};
     this.editor = TextareaState.new({ placeholder: "What should it do with this?", rows: 3 });
     this.editor.on("change", (_e, cx) => cx.notify());
-    this.filter = InputState.new({ placeholder: "Filter files" });
+    this.filter = InputState.new({ placeholder: "Filter files, search text" });
     this.filter.on("change", (_e, cx) => {
       // New words, new matches: the arrows start again from the top.
       this.cursor = null;
-      this.ensureIndex(cx);
-      cx.notify();
+      this.filterChanged(cx);
     });
     this.filter.on("submit", (_e, cx) => this.openFirstMatch(cx));
     this.filter.on("focus", (_e, cx) => {
@@ -127,7 +129,9 @@ class BetterFiles extends View {
       this.filterFocused = false;
       cx.notify();
     });
+    this.search = newSearch();
     this.treeScroll = ScrollHandle.new();
+    this.foundScroll = VirtualListScrollHandle.new();
     this.treeFocus = cx.focus_handle();
     this.dotfiles = savedDotfiles();
     if (checkingOnly) return;
@@ -305,6 +309,7 @@ class BetterFiles extends View {
       }
     }
     this.pruneViewers();
+    this.searchText(cx);
     this.syncCompose(cx);
   }
 
@@ -324,6 +329,7 @@ Object.assign(
   menuMethods,
   treeMethods,
   filterMethods,
+  searchMethods,
   toolMethods,
   keyMethods,
   viewerMethods,
